@@ -22,7 +22,7 @@ from kognic.auth import (
     MAX_RETRIES,
     RETRY_STATUS_CODES,
     RETRYABLE_METHODS,
-    retry_delay,
+    _retry_delay,
 )
 from kognic.auth._sunset import SunsetHandler, default_sunset_handler, handle_sunset
 from kognic.auth._user_agent import get_user_agent
@@ -179,7 +179,7 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
                         if resp.status_code not in RETRY_STATUS_CODES:
                             break
                         reason = f"Server {resp.status_code} error"
-                    delay = retry_delay(retry_number)
+                    delay = _retry_delay(retry_number)
                     logger.warning(f"{reason} for request to url={url}\nRetrying in {delay}s...")
                     await asyncio.sleep(delay)
                 else:

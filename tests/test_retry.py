@@ -35,7 +35,7 @@ import pytest
 import requests
 import urllib3.util.retry
 
-from kognic.auth import DEFAULT_TOKEN_ENDPOINT_RELPATH, MAX_RETRIES, RETRYABLE_METHODS, retry_delay
+from kognic.auth import DEFAULT_TOKEN_ENDPOINT_RELPATH, MAX_RETRIES, RETRYABLE_METHODS, _retry_delay
 from kognic.auth.httpx.base_client import BaseAsyncApiClient
 from kognic.auth.requests.auth_session import RequestsAuthSession
 from kognic.auth.requests.base_client import DEFAULT_RETRY, create_session
@@ -933,7 +933,7 @@ class TestAsyncRetryRequestBody:
 
 class TestRetryDelay:
     def test_first_retry_is_immediate_then_the_delay_doubles(self):
-        assert [retry_delay(n) for n in (1, 2, 3)] == [0.0, 1.0, 2.0]
+        assert [_retry_delay(n) for n in (1, 2, 3)] == [0.0, 1.0, 2.0]
 
 
 async def _async_token_fetch_attempts(statuses: List[int]) -> tuple[int, bool]:
