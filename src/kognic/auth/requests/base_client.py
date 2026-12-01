@@ -124,9 +124,24 @@ def _monkey_patch_send(
 
     # Monkey patch to always raise for status and handle errors
     vanilla_send = session.send
-    # requests follows a redirect by calling session.send again. Those nested calls pass straight
-    # through, so only the outermost call of each thread retries and checks the responses.
+    vanilla_resolve_redirects = session.resolve_redirects
+    # requests follows a redirect by calling session.send again from resolve_redirects. That redirect
+    # hop passes straight through, since the caller's send retries and checks the whole chain. Every
+    # other send, including one a response hook makes on this session, retries and checks its own
+    # responses. A per-thread token, set just before each hop and taken by the next send, marks it.
     in_call = threading.local()
+
+    def resolve_redirects(*args, **kwargs):
+        redirects = vanilla_resolve_redirects(*args, **kwargs)
+        while True:
+            in_call.redirect_hop = True
+            try:
+                item = next(redirects)
+            except StopIteration:
+                return
+            finally:
+                in_call.redirect_hop = False
+            yield item
 
     def send_with_cut_off_retry(req, *args, **kwargs):
         retries = MAX_RETRIES if req.method.upper() in RETRYABLE_METHODS else 0
@@ -141,17 +156,15 @@ def _monkey_patch_send(
         return vanilla_send(req, *args, **kwargs)
 
     def send_request(req, *args, **kwargs):
-        if getattr(in_call, "active", False):
+        if getattr(in_call, "redirect_hop", False):
+            in_call.redirect_hop = False
             return vanilla_send(req, *args, **kwargs)
-        in_call.active = True
-        try:
-            resp = send_with_cut_off_retry(req, *args, **kwargs)
-        finally:
-            in_call.active = False
+        resp = send_with_cut_off_retry(req, *args, **kwargs)
         _check_response(resp, sunset_handler)
         return resp
 
     session.send = send_request
+    session.resolve_redirects = resolve_redirects
 
 
 def create_session(

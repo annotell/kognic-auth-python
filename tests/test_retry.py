@@ -474,7 +474,9 @@ def _routing_server(routes: Dict[str, List[Callable[[_RoutingHandler], None]]]) 
 
 
 class TestSyncCutOffRetryOncePerCall:
-    """Only the outermost send of a call retries a cut-off response and checks the responses.
+    """The caller's send retries a cut-off response and checks the responses, and requests' own
+    redirect hops pass straight through. Any other send, including one from a response hook on the
+    same session, retries and checks its own responses.
 
     A retry replays the whole request from the original URL, so a redirect is followed again.
     """
@@ -530,6 +532,99 @@ class TestSyncCutOffRetryOncePerCall:
             outer.get(f"{base}/outer", hooks={"response": call_inner}, timeout=1)
         assert inner_statuses == [200]
         assert hits == {"/outer": 1, "/inner": 2}
+
+    def test_same_session_used_inside_a_response_hook_raises_for_status(self):
+        routes = {"/outer": [_complete()], "/inner": [_complete(status=404)]}
+        with _routing_server(routes) as (base, _):
+            session = create_session(token_provider=_StubTokenProvider())
+
+            def call_inner(resp, **_kwargs):
+                session.get(f"{base}/inner", timeout=1)
+                return resp
+
+            with pytest.raises(requests.HTTPError) as error:
+                session.get(f"{base}/outer", hooks={"response": call_inner}, timeout=1)
+        assert error.value.response.url == f"{base}/inner"
+        assert "Got HttpError with status=404" in str(error.value)
+
+    def test_same_session_used_inside_a_response_hook_still_retries(self):
+        routes = {"/outer": [_complete()], "/inner": [_cut_off, _complete()]}
+        with _routing_server(routes) as (base, hits):
+            session = create_session(token_provider=_StubTokenProvider())
+            inner_statuses: List[int] = []
+
+            def call_inner(resp, **_kwargs):
+                inner_statuses.append(session.get(f"{base}/inner", timeout=1).status_code)
+                return resp
+
+            session.get(f"{base}/outer", hooks={"response": call_inner}, timeout=1)
+        assert inner_statuses == [200]
+        assert hits == {"/outer": 1, "/inner": 2}
+
+    def test_same_session_used_inside_a_redirect_response_hook_raises_for_status(self):
+        routes = {"/start": [_redirect("/target")], "/target": [_complete()], "/missing": [_complete(status=404)]}
+        with _routing_server(routes) as (base, _):
+            session = create_session(token_provider=_StubTokenProvider())
+
+            def call_missing(resp, **_kwargs):
+                if resp.url.endswith("/target"):
+                    session.get(f"{base}/missing", timeout=1)
+                return resp
+
+            with pytest.raises(requests.HTTPError) as error:
+                session.get(f"{base}/start", hooks={"response": call_missing}, timeout=1)
+        assert error.value.response.url == f"{base}/missing"
+
+    def test_session_raises_for_status_after_a_call_cut_off_on_every_attempt(self):
+        routes = {"/cut": [_cut_off], "/missing": [_complete(status=404)]}
+        with _routing_server(routes) as (base, _):
+            session = create_session(token_provider=_StubTokenProvider())
+            with pytest.raises(requests.exceptions.ChunkedEncodingError):
+                session.get(f"{base}/cut", timeout=1)
+            with pytest.raises(requests.HTTPError) as error:
+                session.get(f"{base}/missing", timeout=1)
+        assert error.value.response.status_code == 404
+
+    def test_session_raises_for_status_after_too_many_redirects(self):
+        routes = {"/loop": [_redirect("/loop")], "/missing": [_complete(status=404)]}
+        with _routing_server(routes) as (base, _):
+            session = create_session(token_provider=_StubTokenProvider())
+            session.max_redirects = 1
+            with pytest.raises(requests.TooManyRedirects):
+                session.get(f"{base}/loop", timeout=1)
+            with pytest.raises(requests.HTTPError) as error:
+                session.get(f"{base}/missing", timeout=1)
+        assert error.value.response.status_code == 404
+
+    def test_call_on_another_thread_raises_for_status_while_a_redirect_is_followed(self):
+        routes = {"/start": [_redirect("/target")], "/target": [_complete()], "/missing": [_complete(status=404)]}
+        with _routing_server(routes) as (base, _):
+            session = create_session(token_provider=_StubTokenProvider())
+            # Hold the redirecting thread in the last step before it sends the redirect hop.
+            vanilla_rebuild_auth = session.rebuild_auth
+            redirect_held = threading.Event()
+            release_redirect = threading.Event()
+
+            def rebuild_auth_and_hold(*args, **kwargs):
+                redirect_held.set()
+                release_redirect.wait(timeout=5)
+                return vanilla_rebuild_auth(*args, **kwargs)
+
+            session.rebuild_auth = rebuild_auth_and_hold
+            redirect_statuses: List[int] = []
+            redirecting = threading.Thread(
+                target=lambda: redirect_statuses.append(session.get(f"{base}/start", timeout=1).status_code)
+            )
+            redirecting.start()
+            try:
+                assert redirect_held.wait(timeout=5)
+                with pytest.raises(requests.HTTPError) as error:
+                    session.get(f"{base}/missing", timeout=1)
+            finally:
+                release_redirect.set()
+                redirecting.join(timeout=5)
+        assert error.value.response.status_code == 404
+        assert redirect_statuses == [200]
 
 
 class TestSyncCutOffRetryResponseShapes:
