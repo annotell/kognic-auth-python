@@ -323,8 +323,9 @@ In the **sync client** (`requests.exceptions.ChunkedEncodingError`):
   is raised.
 - With `stream=True` the body is read after the call returns, so a cut-off response is not
   retried. The error is raised when you read the body.
-- A read timeout is retried with the 5xx retry, by urllib3, for up to 4 attempts. A slow call can
-  take about 4 times its timeout, and a `PUT` that timed out is sent again.
+- A read timeout before the response headers arrive is retried by urllib3, with the 5xx retry, for
+  up to 4 attempts. A slow call can take about 4 times its timeout, and a `PUT` that timed out is
+  sent again. A read timeout while the body is read is not retried.
 - **Worst case:** the cut-off retry and the 5xx retry count their attempts separately. When 5xx
   responses and cut-off responses alternate, one call to one URL can make up to 16 attempts, with
   about 15s of backoff (more if the server sends `Retry-After`) on top of each attempt's own
@@ -338,7 +339,7 @@ In the **async client** (`httpx.RemoteProtocolError` or `httpx.ReadError`):
   a mapping, and no `files`. With any other body, such as an async generator, there is no retry
   of any kind: a cut-off response raises the original error and a 5xx response is raised after 1
   attempt.
-- The token request is retried too, on a cut-off response or a 5xx. When a token expires during a
+- The token request is retried too, on a cut-off response or a 502, 503 or 504. When a token expires during a
   call that is retried, the token refresh shares that call's 4 attempts: your call is replayed
   whole, token refresh included. When your call is not retried (`POST`, `PATCH`, or a body that
   can't be replayed), the token request retries itself for up to 4 attempts, and your request is

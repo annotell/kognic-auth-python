@@ -149,6 +149,9 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
         client_request = self._oauth_client.request
         token_url = self.token_url
 
+        def is_token_request(url) -> bool:
+            return str(url) == token_url
+
         async def request(method, url, **kwargs):
             if isinstance(url, str) and url.startswith("/"):
                 raise ValueError(f"Path must not start with /, got {url}")
@@ -158,7 +161,7 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
             if json is not None:
                 kwargs["json"] = json_serializer(json)
 
-            method_is_retryable = method.upper() in RETRYABLE_METHODS or str(url) == token_url
+            method_is_retryable = method.upper() in RETRYABLE_METHODS or is_token_request(url)
             can_replay = method_is_retryable and _has_replayable_body(kwargs)
 
             # A token refresh inside an API call comes back through this wrapper. It retries only
@@ -166,7 +169,7 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
             # request, and the token request and the API request share one budget.
             replaying = _replaying_calls.get()
             retries = MAX_RETRIES if can_replay and request not in replaying else 0
-            outer_calls = _replaying_calls.set(replaying | {request}) if retries else None
+            replaying_reset = _replaying_calls.set(replaying | {request}) if retries else None
             try:
                 for retry_number in range(1, retries + 1):
                     try:
@@ -176,7 +179,7 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
                     except httpx.HTTPStatusError as e:
                         # Raised by a token refresh inside this call, which left the retry to us.
                         status = e.response.status_code
-                        if status not in RETRY_STATUS_CODES or str(e.request.url) != token_url:
+                        if status not in RETRY_STATUS_CODES or not is_token_request(e.request.url):
                             raise
                         reason = f"Token request got server {status} error"
                     else:
@@ -189,8 +192,8 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
                 else:
                     resp = await client_request(method, url, **kwargs)
             finally:
-                if outer_calls is not None:
-                    _replaying_calls.reset(outer_calls)
+                if replaying_reset is not None:
+                    _replaying_calls.reset(replaying_reset)
 
             handle_sunset(resp, sunset_handler)
             _handle_http_error(resp)
