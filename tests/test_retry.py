@@ -889,6 +889,30 @@ class TestAsyncCutOffRetry:
         assert resp.status_code == 200
         assert hits == {TOKEN_PATH: 2, "/resource": 1}
 
+    async def test_token_refresh_answered_with_401_inside_a_get_is_raised_without_a_retry(self):
+        routes = {TOKEN_PATH: [_complete(status=401), _token()], "/resource": [_complete()]}
+        with _routing_server(routes) as (base, hits):
+            async with _async_local_client(base, expires_at=1) as client:
+                session = await client.session
+                with pytest.raises(httpx.HTTPStatusError) as error:
+                    await session.get(f"{base}/resource")
+        assert error.value.response.status_code == 401
+        assert hits == {TOKEN_PATH: 1}
+
+    @pytest.mark.parametrize("first_reply", [_complete(), _cut_off], ids=["succeeded", "ran-out-of-attempts"])
+    async def test_a_later_call_on_the_same_client_is_still_retried(self, first_reply):
+        routes = {"/first": [first_reply], "/second": [_cut_off, _complete()]}
+        with _routing_server(routes) as (base, hits):
+            async with _async_local_client(base) as client:
+                session = await client.session
+                try:
+                    await session.get(f"{base}/first")
+                except httpx.RemoteProtocolError:
+                    pass
+                resp = await session.get(f"{base}/second")
+        assert resp.status_code == 200
+        assert hits["/second"] == 2
+
     async def test_cut_off_token_refresh_inside_a_post_is_retried_and_the_post_sent_once(self):
         routes = {TOKEN_PATH: [_cut_off, _token()], "/resource": [_complete()]}
         with _routing_server(routes) as (base, hits):
@@ -943,6 +967,33 @@ class TestAsyncRetryRequestBody:
         assert resp.status_code == 200
         assert hits == {"/resource": 2}
         assert received == {"/resource": [UPLOAD, UPLOAD]}
+
+    async def test_mapping_data_body_is_sent_in_full_on_a_status_retry(self):
+        received: Dict[str, List[bytes]] = {}
+        routes = {"/resource": [_complete(status=503), _complete()]}
+        with _routing_server(routes, received) as (base, hits):
+            async with _async_local_client(base) as client:
+                session = await client.session
+                resp = await session.put(f"{base}/resource", data={"name": "test"})
+        assert resp.status_code == 200
+        assert hits == {"/resource": 2}
+        assert received == {"/resource": [b"name=test", b"name=test"]}
+
+    @pytest.mark.parametrize(
+        "body",
+        [{"files": {"upload": ("upload.bin", UPLOAD)}}, {"data": UPLOAD}],
+        ids=["files", "raw-data"],
+    )
+    @pytest.mark.filterwarnings("ignore:Use 'content=<...>' to upload raw bytes/text content.:DeprecationWarning")
+    async def test_files_or_raw_data_body_that_gets_a_503_is_not_retried(self, body):
+        routes = {"/resource": [_complete(status=503), _complete()]}
+        with _routing_server(routes) as (base, hits):
+            async with _async_local_client(base) as client:
+                session = await client.session
+                with pytest.raises(httpx.HTTPStatusError) as error:
+                    await session.put(f"{base}/resource", **body)
+        assert error.value.response.status_code == 503
+        assert hits == {"/resource": 1}
 
 
 class TestRetryDelay:
