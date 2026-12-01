@@ -142,10 +142,12 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
 
         # Monkey patch the request method to handle sunset, errors and custom error handling
         client_request = self._oauth_client.request
-        token_url = self.token_url
+        # Compared as httpx URLs, because httpx normalizes the URL of a request it sends
+        # (lowercase scheme and host, no default port) and auth_host may not be normalized.
+        token_url = httpx.URL(self.token_url)
 
         def is_token_request(url) -> bool:
-            return str(url) == token_url
+            return httpx.URL(url) == token_url
 
         async def request(method, url, **kwargs):
             if isinstance(url, str) and url.startswith("/"):
