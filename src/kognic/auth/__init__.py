@@ -30,7 +30,7 @@ RETRY_STATUS_CODES = (502, 503, 504)
 MAX_RETRIES = 3
 
 
-def retry_delay(retry_number: int) -> float:
+def _retry_delay(retry_number: int) -> float:
     """Seconds to wait before the given 1-based retry: 0s, then 1s, then 2s.
 
     This is the schedule urllib3 applies to the sync client's status retries, so every retry of
