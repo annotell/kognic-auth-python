@@ -50,6 +50,9 @@ DEFAULT_RETRY = Retry(
 
 _DEFAULT_SUNSET_HANDLER: SunsetHandler = default_sunset_handler()
 
+# Set on a cut-off error that a patched send already retried or chose not to retry.
+_CUT_OFF_HANDLED = "_kognic_cut_off_handled"
+
 
 def _check_response(resp: requests.Response, sunset_handler: Optional[SunsetHandler] = _DEFAULT_SUNSET_HANDLER):
     """Handle sunset headers and raise for status with enhanced error messages.
@@ -128,7 +131,8 @@ def _monkey_patch_send(
     # requests follows a redirect by calling session.send again from resolve_redirects. That redirect
     # hop passes straight through, since the caller's send retries and checks the whole chain. Every
     # other send, including one a response hook makes on this session, retries and checks its own
-    # responses. A per-thread token, set just before each hop and taken by the next send, marks it.
+    # responses. A per-thread token, set just before each hop and taken by the next send that does not
+    # follow redirects, as the hop never does, marks it.
     in_call = threading.local()
 
     def resolve_redirects(*args, **kwargs):
@@ -149,17 +153,23 @@ def _monkey_patch_send(
             try:
                 return vanilla_send(req, *args, **kwargs)
             except requests.exceptions.ChunkedEncodingError as e:
-                if not _rewind_for_retry(req):
+                if getattr(e, _CUT_OFF_HANDLED, False) or not _rewind_for_retry(req):
                     raise
                 logger.warning("Cut-off response in call to %s %s, retrying: %s", req.method, req.url, e)
                 time.sleep(RETRY_BACKOFF_FACTOR * 2**attempt)
         return vanilla_send(req, *args, **kwargs)
 
     def send_request(req, *args, **kwargs):
-        if getattr(in_call, "redirect_hop", False):
+        if getattr(in_call, "redirect_hop", False) and kwargs.get("allow_redirects") is False:
             in_call.redirect_hop = False
             return vanilla_send(req, *args, **kwargs)
-        resp = send_with_cut_off_retry(req, *args, **kwargs)
+        try:
+            resp = send_with_cut_off_retry(req, *args, **kwargs)
+        except requests.exceptions.ChunkedEncodingError as e:
+            # A response hook can make this call inside another one. Mark the error so the enclosing
+            # call raises it instead of replaying its own request for a cut-off that is not its own.
+            setattr(e, _CUT_OFF_HANDLED, True)
+            raise
         _check_response(resp, sunset_handler)
         return resp
 
