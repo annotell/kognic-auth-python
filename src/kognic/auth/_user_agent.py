@@ -1,14 +1,13 @@
 """User-Agent string handling for HTTP clients."""
 
 import sys
-from typing import Optional
 
 from kognic.auth import __version__
 
 _PY_VERSION = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
 
 
-def get_user_agent(http_lib_version: str, client_name: Optional[str] = None) -> str:
+def get_user_agent(http_lib_version: str, client_name: str | None = None) -> str:
     """Build User-Agent string for HTTP requests.
 
     Args:

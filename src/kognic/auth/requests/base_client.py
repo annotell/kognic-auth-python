@@ -6,8 +6,9 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from threading import Lock
-from typing import TYPE_CHECKING, Any, Callable, List, Optional, Union
+from typing import TYPE_CHECKING, Any
 from weakref import WeakValueDictionary
 
 if TYPE_CHECKING:
@@ -54,7 +55,7 @@ _DEFAULT_SUNSET_HANDLER: SunsetHandler = default_sunset_handler()
 _CUT_OFF_HANDLED = "_kognic_cut_off_handled"
 
 
-def _check_response(resp: requests.Response, sunset_handler: Optional[SunsetHandler] = _DEFAULT_SUNSET_HANDLER):
+def _check_response(resp: requests.Response, sunset_handler: SunsetHandler | None = _DEFAULT_SUNSET_HANDLER):
     """Handle sunset headers and raise for status with enhanced error messages.
 
     The sunset handler sees every redirect response that led to ``resp``, then ``resp`` itself.
@@ -80,7 +81,7 @@ def _check_response(resp: requests.Response, sunset_handler: Optional[SunsetHand
         ) from e
 
 
-def _set_session_user_agent(session: Session, client_name: Optional[str] = None):
+def _set_session_user_agent(session: Session, client_name: str | None = None):
     """Set the User-Agent header for the session, including the client name if provided."""
     session.headers["User-Agent"] = get_user_agent(f"requests/{requests.__version__}", client_name)
 
@@ -88,7 +89,7 @@ def _set_session_user_agent(session: Session, client_name: Optional[str] = None)
 def _monkey_patch_send(
     session: Session,
     json_serializer: Callable[[Any], Any],
-    sunset_handler: Optional[SunsetHandler] = _DEFAULT_SUNSET_HANDLER,
+    sunset_handler: SunsetHandler | None = _DEFAULT_SUNSET_HANDLER,
 ):
     """
     Monkey patch to serialize JSON and validate paths
@@ -167,13 +168,13 @@ def create_session(
     auth: ANY_AUTH_TYPE = None,
     auth_host: str = DEFAULT_HOST,
     auth_token_endpoint: str = DEFAULT_TOKEN_ENDPOINT_RELPATH,
-    client_name: Optional[str] = None,
+    client_name: str | None = None,
     json_serializer: Callable[[Any], Any] = serialize_body,
-    initial_token: Optional[dict] = None,
-    on_token_updated: Optional[Callable[[dict], None]] = None,
-    token_provider: Optional[RequestsAuthSession] = None,
-    sunset_handler: Optional[SunsetHandler] = _DEFAULT_SUNSET_HANDLER,
-    scopes: Optional[List[str]] = None,
+    initial_token: dict | None = None,
+    on_token_updated: Callable[[dict], None] | None = None,
+    token_provider: RequestsAuthSession | None = None,
+    sunset_handler: SunsetHandler | None = _DEFAULT_SUNSET_HANDLER,
+    scopes: list[str] | None = None,
 ) -> Session:
     """Create a requests session with enhancements.
 
@@ -225,8 +226,8 @@ def make_token_provider(
     auth: ANY_AUTH_TYPE = None,
     auth_host: str = DEFAULT_HOST,
     auth_token_endpoint: str = DEFAULT_TOKEN_ENDPOINT_RELPATH,
-    token_cache: Optional[TokenCache] = None,
-    scopes: Optional[List[str]] = None,
+    token_cache: TokenCache | None = None,
+    scopes: list[str] | None = None,
 ) -> RequestsAuthSession:
     """Create a RequestsAuthSession wired to an optional token cache.
 
@@ -264,8 +265,8 @@ def _get_shared_provider(
     auth: ANY_AUTH_TYPE,
     auth_host: str,
     auth_token_endpoint: str,
-    token_cache: Optional[TokenCache] = None,
-    scopes: Optional[List[str]] = None,
+    token_cache: TokenCache | None = None,
+    scopes: list[str] | None = None,
 ) -> RequestsAuthSession:
     """Return a shared RequestsAuthSession for the given credentials, creating one if needed.
 
@@ -333,12 +334,12 @@ class BaseApiClient:
         auth: ANY_AUTH_TYPE = None,
         auth_host: str = DEFAULT_HOST,
         auth_token_endpoint: str = DEFAULT_TOKEN_ENDPOINT_RELPATH,
-        client_name: Optional[str] = "auto",
+        client_name: str | None = "auto",
         json_serializer: Callable[[Any], Any] = serialize_body,
-        token_provider: Optional[RequestsAuthSession] = None,
-        token_cache: Optional[TokenCache] = None,
-        sunset_handler: Optional[SunsetHandler] = _DEFAULT_SUNSET_HANDLER,
-        scopes: Optional[List[str]] = None,
+        token_provider: RequestsAuthSession | None = None,
+        token_cache: TokenCache | None = None,
+        sunset_handler: SunsetHandler | None = _DEFAULT_SUNSET_HANDLER,
+        scopes: list[str] | None = None,
     ):
         """Initialize the API client.
 
@@ -356,7 +357,7 @@ class BaseApiClient:
                 is detected. Defaults to logging a warning or error. Pass ``None`` to disable.
             scopes: OAuth2 scopes to request, e.g. ["api:read", "api:write"].
         """
-        self._session: Optional[Session] = None
+        self._session: Session | None = None
         self._auth = auth
         self._auth_host = auth_host
         self._auth_token_endpoint = auth_token_endpoint
@@ -396,7 +397,7 @@ class BaseApiClient:
         cls,
         env: str,
         *,
-        env_config_path: Union[str, os.PathLike] = "",
+        env_config_path: str | os.PathLike = "",
         **kwargs,
     ) -> Self:
         """Create a client from a named environment in the config file.
