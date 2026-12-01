@@ -80,15 +80,10 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
     - Cut-off retry: a response whose connection closes or resets before the body is complete
       (``httpx.RemoteProtocolError`` or ``httpx.ReadError``) is retried for idempotent methods
       and the token request. Read timeouts are not retried.
-    - Token refresh inside an API call: when the call retries, the refresh makes one attempt and
-      the call replays the whole request on a cut-off or 5xx token response, within its own
-      budget. When the call does not retry (POST, PATCH, a body that is not replayable), the
-      token request retries itself and the call is still sent once.
     - One budget: status retries and cut-off retries share a count, for at most 4 attempts per
-      call, waiting 0s, 1s and 2s between them. The last error or response reaches the caller.
+      call. The last error or response reaches the caller.
     - Only a replayable body is sent again: ``json``, ``content`` that is bytes or str, ``data``
       that is a mapping, and no ``files``. With any other body there is no retry of any kind.
-      Requests made with ``stream()`` are not retried.
     - Sunset header handling
     - Enhanced error messages
 
@@ -165,8 +160,7 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
             can_replay = method_is_retryable and _has_replayable_body(kwargs)
 
             # A token refresh inside an API call comes back through this wrapper. It retries only
-            # when the enclosing call will not replay it; otherwise that call replays the whole
-            # request, and the token request and the API request share one budget.
+            # when the enclosing call will not replay it.
             replaying = _replaying_calls.get()
             retries = MAX_RETRIES if can_replay and request not in replaying else 0
             replaying_reset = _replaying_calls.set(replaying | {request}) if retries else None
@@ -177,7 +171,6 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
                     except (httpx.RemoteProtocolError, httpx.ReadError) as e:
                         reason = f"Cut-off response ({e})"
                     except httpx.HTTPStatusError as e:
-                        # Raised by a token refresh inside this call, which left the retry to us.
                         status = e.response.status_code
                         if status not in RETRY_STATUS_CODES or not is_token_request(e.request.url):
                             raise
