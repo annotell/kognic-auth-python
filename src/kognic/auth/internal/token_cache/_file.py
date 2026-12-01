@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Optional
 
 from kognic.auth import DEFAULT_CACHE_PATH
 from kognic.auth.internal.token_cache._base import TokenCache, is_valid, make_key
@@ -30,7 +29,7 @@ class FileTokenCache(TokenCache):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(data, indent=2))
 
-    def load(self, auth_server: str, client_id: str, scopes: Optional[str] = None) -> Optional[dict]:
+    def load(self, auth_server: str, client_id: str, scopes: str | None = None) -> dict | None:
         try:
             key = make_key(auth_server, client_id, scopes)
             token = self._load_all().get(key)
@@ -45,7 +44,7 @@ class FileTokenCache(TokenCache):
             log.debug("Failed to load token from file cache", exc_info=True)
             return None
 
-    def save(self, auth_server: str, client_id: str, token: dict, scopes: Optional[str] = None) -> None:
+    def save(self, auth_server: str, client_id: str, token: dict, scopes: str | None = None) -> None:
         try:
             key = make_key(auth_server, client_id, scopes)
             data = self._load_all()
@@ -55,7 +54,7 @@ class FileTokenCache(TokenCache):
         except Exception:
             log.debug("Failed to save token to file cache", exc_info=True)
 
-    def clear(self, auth_server: str, client_id: str, scopes: Optional[str] = None) -> None:
+    def clear(self, auth_server: str, client_id: str, scopes: str | None = None) -> None:
         try:
             key = make_key(auth_server, client_id, scopes)
             data = self._load_all()

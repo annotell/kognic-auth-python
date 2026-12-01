@@ -3,7 +3,6 @@ import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Union
 from urllib.parse import urlparse
 
 from kognic.auth import DEFAULT_ENV_CONFIG_FILE_PATH, DEFAULT_HOST, DEFAULT_KOGNIC_PLATFORM
@@ -16,17 +15,17 @@ class Environment:
     name: str
     host: str
     auth_server: str
-    credentials: Optional[str] = None
-    scopes: List[str] = field(default_factory=list)
+    credentials: str | None = None
+    scopes: list[str] = field(default_factory=list)
 
 
 @dataclass
 class KognicEnvConfig:
     environments: dict = field(default_factory=dict)
-    default_environment: Optional[str] = None
+    default_environment: str | None = None
 
 
-def load_kognic_env_config(path: Union[str, os.PathLike] = DEFAULT_ENV_CONFIG_FILE_PATH) -> KognicEnvConfig:
+def load_kognic_env_config(path: str | os.PathLike = DEFAULT_ENV_CONFIG_FILE_PATH) -> KognicEnvConfig:
     """Load config from JSON file. Returns empty Config if file doesn't exist or cannot be read."""
     expanded = Path(path).expanduser()
     try:
@@ -62,7 +61,7 @@ def load_kognic_env_config(path: Union[str, os.PathLike] = DEFAULT_ENV_CONFIG_FI
     )
 
 
-def resolve_environment(config: KognicEnvConfig, url: str, env_name: Optional[str] = None) -> Environment:
+def resolve_environment(config: KognicEnvConfig, url: str, env_name: str | None = None) -> Environment:
     """Resolve which environment to use for a given URL.
 
     Resolution order:

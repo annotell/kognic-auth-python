@@ -1,6 +1,5 @@
 import logging
 from asyncio import Lock
-from typing import List, Optional
 
 import httpx
 from authlib.integrations.httpx_client import AsyncOAuth2Client
@@ -16,7 +15,7 @@ log = logging.getLogger(__name__)
 class _AsyncFixedClient(AsyncOAuth2Client):
     async def _refresh_token(self, url, **kwargs):
         try:
-            return await super(_AsyncFixedClient, self)._refresh_token(url, **kwargs)
+            return await super()._refresh_token(url, **kwargs)
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 401:
                 log.info("Refresh token expired, resetting auth session")
@@ -31,7 +30,7 @@ class HttpxAuthAsyncClient(AuthClient):
         auth=None,
         host: str = DEFAULT_HOST,
         token_endpoint: str = DEFAULT_TOKEN_ENDPOINT_RELPATH,
-        scopes: Optional[List[str]] = None,
+        scopes: list[str] | None = None,
         **kwargs,
     ):
         """Initialize the async auth client.
