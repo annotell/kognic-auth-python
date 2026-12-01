@@ -758,12 +758,15 @@ class TestSyncCutOffRetryResponseShapes:
         assert hits == {"/resource": 2}
 
 
-def _async_local_client(base: str, expires_at: int = _NEVER_EXPIRES) -> BaseAsyncApiClient:
+def _async_local_client(
+    base: str, expires_at: int = _NEVER_EXPIRES, auth_host: Optional[str] = None
+) -> BaseAsyncApiClient:
     """Build an async client that sends its API calls and token requests to the server at ``base``.
 
     It starts with a token that expires at ``expires_at``, so no token request is made before then.
+    ``auth_host`` overrides how the token server's address is written.
     """
-    client = BaseAsyncApiClient(auth=("client-id", "client-secret"), auth_host=base, timeout=1)
+    client = BaseAsyncApiClient(auth=("client-id", "client-secret"), auth_host=auth_host or base, timeout=1)
     client._oauth_client.token = {"access_token": "access-token", "token_type": "Bearer", "expires_at": expires_at}
     return client
 
@@ -870,6 +873,17 @@ class TestAsyncCutOffRetry:
         routes = {TOKEN_PATH: [_complete(status=503), _token()], "/resource": [_complete()]}
         with _routing_server(routes) as (base, hits):
             async with _async_local_client(base, expires_at=1) as client:
+                session = await client.session
+                resp = await session.get(f"{base}/resource")
+        assert resp.status_code == 200
+        assert hits == {TOKEN_PATH: 2, "/resource": 1}
+
+    async def test_token_refresh_answered_with_503_is_retried_when_the_auth_host_is_not_normalized(self):
+        # httpx sends the token request to the normalized URL, with a lowercase scheme.
+        routes = {TOKEN_PATH: [_complete(status=503), _token()], "/resource": [_complete()]}
+        with _routing_server(routes) as (base, hits):
+            auth_host = base.replace("http://", "HTTP://")
+            async with _async_local_client(base, expires_at=1, auth_host=auth_host) as client:
                 session = await client.session
                 resp = await session.get(f"{base}/resource")
         assert resp.status_code == 200
