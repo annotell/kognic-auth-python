@@ -35,8 +35,8 @@ logger = logging.getLogger(__name__)
 _DEFAULT_SUNSET_HANDLER: SunsetHandler = default_sunset_handler()
 
 
-# The request wrappers with a call in progress in the current task.
-_calls_in_progress: ContextVar[frozenset] = ContextVar("kognic_auth_calls_in_progress", default=frozenset())
+# The request wrappers with a call in progress in the current task that will replay a failure.
+_replaying_calls: ContextVar[frozenset] = ContextVar("kognic_auth_replaying_calls", default=frozenset())
 
 
 def _has_replayable_body(kwargs: dict) -> bool:
@@ -79,8 +79,11 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
       PATCH surface the first failure so the caller decides whether repeating is safe
     - Cut-off retry: a response whose connection closes or resets before the body is complete
       (``httpx.RemoteProtocolError`` or ``httpx.ReadError``) is retried for idempotent methods
-      and the token request. Only the outermost request call retries it, so a token refresh
-      inside an API call is replayed as part of the whole request. Read timeouts are not retried.
+      and the token request. Read timeouts are not retried.
+    - Token refresh inside an API call: when the call retries, the refresh makes one attempt and
+      the call replays the whole request on a cut-off or 5xx token response, within its own
+      budget. When the call does not retry (POST, PATCH, a body that is not replayable), the
+      token request retries itself and the call is still sent once.
     - One budget: status retries and cut-off retries share a count, for at most 4 attempts per
       call, waiting 0s, 1s and 2s between them. The last error or response reaches the caller.
     - Only a replayable body is sent again: ``json``, ``content`` that is bytes or str, ``data``
@@ -156,21 +159,26 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
                 kwargs["json"] = json_serializer(json)
 
             method_is_retryable = method.upper() in RETRYABLE_METHODS or str(url) == token_url
-            retries = MAX_RETRIES if method_is_retryable and _has_replayable_body(kwargs) else 0
+            can_replay = method_is_retryable and _has_replayable_body(kwargs)
 
-            # A token refresh inside an API call comes back through this wrapper. Only the
-            # outermost call retries a cut-off response, replaying the whole request.
-            active = _calls_in_progress.get()
-            outermost = request not in active
-            outer_calls = _calls_in_progress.set(active | {request})
+            # A token refresh inside an API call comes back through this wrapper. It retries only
+            # when the enclosing call will not replay it; otherwise that call replays the whole
+            # request, and the token request and the API request share one budget.
+            replaying = _replaying_calls.get()
+            retries = MAX_RETRIES if can_replay and request not in replaying else 0
+            outer_calls = _replaying_calls.set(replaying | {request}) if retries else None
             try:
                 for retry_number in range(1, retries + 1):
                     try:
                         resp = await client_request(method, url, **kwargs)
                     except (httpx.RemoteProtocolError, httpx.ReadError) as e:
-                        if not outermost:
-                            raise
                         reason = f"Cut-off response ({e})"
+                    except httpx.HTTPStatusError as e:
+                        # Raised by a token refresh inside this call, which left the retry to us.
+                        status = e.response.status_code
+                        if status not in RETRY_STATUS_CODES or str(e.request.url) != token_url:
+                            raise
+                        reason = f"Token request got server {status} error"
                     else:
                         if resp.status_code not in RETRY_STATUS_CODES:
                             break
@@ -181,7 +189,8 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
                 else:
                     resp = await client_request(method, url, **kwargs)
             finally:
-                _calls_in_progress.reset(outer_calls)
+                if outer_calls is not None:
+                    _replaying_calls.reset(outer_calls)
 
             handle_sunset(resp, sunset_handler)
             _handle_http_error(resp)

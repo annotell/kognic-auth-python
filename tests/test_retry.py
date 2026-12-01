@@ -8,14 +8,14 @@ Both clients also have a cut-off retry: a cut-off response to an idempotent meth
 up to the same number of attempts. Only a replayable body is sent again, and only the outermost
 call retries, replaying the whole request. In the sync client that is the outermost send, which
 follows a redirect again; ``stream=True`` responses are not covered, since the body is read after
-the call returns. In the async client it is the outermost request call, so a token refresh inside
-an API call is replayed with it, and the token request is retried too. The async client gives no
+the call returns. In the async client a token refresh inside an API call is replayed with that
+call when the call retries, and retries itself when the call does not. The async client gives no
 retry at all to a body that is not replayable, and its status and cut-off retries share one budget.
 
 The cut-off tests run against a real local server, so they prove which exception the HTTP
-library raises. Timing is only asserted through the shared backoff function: the sync status
-backoff belongs to urllib3 and pinning it would couple these tests to urllib3 internals. Sleeps
-are stubbed out for speed only.
+library raises. Sleeps are stubbed out for speed and recorded, so the backoff of the async client
+and the sync cut-off retry is asserted. The sync status backoff belongs to urllib3 and is not
+pinned, since that would couple these tests to urllib3 internals.
 """
 
 from __future__ import annotations
@@ -47,18 +47,21 @@ _NEVER_EXPIRES = 32503680000
 
 
 @pytest.fixture(autouse=True)
-def _no_sleeping(monkeypatch):
-    """Remove real backoff delays so the suite stays fast.
+def sleeps(monkeypatch) -> List[float]:
+    """Remove real backoff delays so the suite stays fast, recording each one asked for.
 
-    Only the number of attempts is under test, never the delay between them.
+    Records the async client's waits and the sync cut-off retry's waits. urllib3's own status
+    backoff is stubbed out without recording.
     """
+    recorded: List[float] = []
 
-    async def _async_noop(_seconds):
-        return None
+    async def _async_record(seconds):
+        recorded.append(seconds)
 
-    monkeypatch.setattr(asyncio, "sleep", _async_noop)
+    monkeypatch.setattr(asyncio, "sleep", _async_record)
     monkeypatch.setattr(urllib3.util.retry.Retry, "sleep", lambda self, response=None: None)
-    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(time, "sleep", recorded.append)
+    return recorded
 
 
 class _StatusSequence:
@@ -341,6 +344,10 @@ class TestSyncRetry:
         attempts, status = _sync_cut_off_attempts("POST", 1)
         assert attempts == 1
         assert status is None
+
+    def test_cut_off_retries_wait_0s_1s_and_2s(self, sleeps):
+        _sync_cut_off_attempts("GET", TOTAL_ATTEMPTS)
+        assert sleeps == [0.0, 1.0, 2.0]
 
 
 class TestSyncCutOffRetryRequestBody:
@@ -830,6 +837,67 @@ class TestAsyncCutOffRetry:
                 with pytest.raises(httpx.RemoteProtocolError):
                     await session.get(f"{base}/resource")
         assert hits == {TOKEN_PATH: TOTAL_ATTEMPTS}
+
+    async def test_token_refresh_failing_with_5xx_then_cut_off_inside_a_get_makes_four_token_attempts(self):
+        routes = {TOKEN_PATH: [_complete(status=503)] * MAX_RETRIES + [_cut_off], "/resource": [_complete()]}
+        with _routing_server(routes) as (base, hits):
+            async with _async_local_client(base, expires_at=1) as client:
+                session = await client.session
+                with pytest.raises(httpx.RemoteProtocolError):
+                    await session.get(f"{base}/resource")
+        assert hits == {TOKEN_PATH: TOTAL_ATTEMPTS}
+
+    async def test_status_and_cut_off_retries_share_one_budget(self):
+        cut_off_503 = [_complete(status=503), _cut_off]
+        routes = {"/resource": cut_off_503 + cut_off_503 + [_complete()]}
+        with _routing_server(routes) as (base, hits):
+            async with _async_local_client(base) as client:
+                session = await client.session
+                with pytest.raises(httpx.RemoteProtocolError):
+                    await session.get(f"{base}/resource")
+        assert hits == {"/resource": TOTAL_ATTEMPTS}
+
+    async def test_retries_wait_0s_1s_and_2s(self, sleeps):
+        routes = {"/resource": [_cut_off]}
+        with _routing_server(routes) as (base, _):
+            async with _async_local_client(base) as client:
+                session = await client.session
+                with pytest.raises(httpx.RemoteProtocolError):
+                    await session.get(f"{base}/resource")
+        assert sleeps == [0.0, 1.0, 2.0]
+
+    async def test_token_refresh_answered_with_503_inside_a_get_is_retried(self):
+        routes = {TOKEN_PATH: [_complete(status=503), _token()], "/resource": [_complete()]}
+        with _routing_server(routes) as (base, hits):
+            async with _async_local_client(base, expires_at=1) as client:
+                session = await client.session
+                resp = await session.get(f"{base}/resource")
+        assert resp.status_code == 200
+        assert hits == {TOKEN_PATH: 2, "/resource": 1}
+
+    async def test_cut_off_token_refresh_inside_a_post_is_retried_and_the_post_sent_once(self):
+        routes = {TOKEN_PATH: [_cut_off, _token()], "/resource": [_complete()]}
+        with _routing_server(routes) as (base, hits):
+            async with _async_local_client(base, expires_at=1) as client:
+                session = await client.session
+                resp = await session.post(f"{base}/resource", json={"name": "test"})
+        assert resp.status_code == 200
+        assert hits == {TOKEN_PATH: 2, "/resource": 1}
+
+    async def test_cut_off_token_refresh_inside_a_put_with_an_async_generator_body_is_retried(self):
+        async def chunks():
+            yield UPLOAD[:500]
+            yield UPLOAD[500:]
+
+        received: Dict[str, List[bytes]] = {}
+        routes = {TOKEN_PATH: [_cut_off, _token()], "/resource": [_complete()]}
+        with _routing_server(routes, received) as (base, hits):
+            async with _async_local_client(base, expires_at=1) as client:
+                session = await client.session
+                resp = await session.put(f"{base}/resource", content=chunks())
+        assert resp.status_code == 200
+        assert hits == {TOKEN_PATH: 2, "/resource": 1}
+        assert received["/resource"] == [UPLOAD]
 
 
 class TestAsyncRetryRequestBody:

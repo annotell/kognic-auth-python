@@ -334,8 +334,9 @@ and `TRACE`, for up to 4 attempts per call.
 
 Both clients also have a **cut-off retry**. A cut-off response is one whose connection closes or
 resets after the headers arrived and before the body was complete. For the same methods, each
-client retries it for up to 4 attempts. Every retry in both clients waits 0s, 1s and 2s before
-the second, third and fourth attempt. Read timeouts are not retried.
+client retries it for up to 4 attempts. Retries wait 0s, 1s and 2s before the second, third and
+fourth attempt, except that the sync client waits as long as a `Retry-After` header on a 503
+response asks.
 
 A `PUT` or `DELETE` that is retried may already have taken effect. A retried `DELETE` that gets a
 404 raises the 404; handle it if your first attempt may have deleted the resource.
@@ -350,6 +351,8 @@ In the **sync client** (`requests.exceptions.ChunkedEncodingError`):
   is raised.
 - With `stream=True` the body is read after the call returns, so a cut-off response is not
   retried. The error is raised when you read the body.
+- A read timeout is retried with the 5xx retry, by urllib3, for up to 4 attempts. A slow call can
+  take about 4 times its timeout, and a `PUT` that timed out is sent again.
 - **Worst case:** the cut-off retry and the 5xx retry count their attempts separately. When 5xx
   responses and cut-off responses alternate, one call to one URL can make up to 16 attempts, with
   about 15s of backoff (more if the server sends `Retry-After`) on top of each attempt's own
@@ -363,9 +366,12 @@ In the **async client** (`httpx.RemoteProtocolError` or `httpx.ReadError`):
   a mapping, and no `files`. With any other body, such as an async generator, there is no retry
   of any kind: a cut-off response raises the original error and a 5xx response is raised after 1
   attempt.
-- The token request is retried too. When a token expires during a call and its token response is
-  cut off, only your call retries: it is replayed whole, token refresh included, so a cut-off
-  token response is retried within the same 4 attempts instead of at two levels.
+- The token request is retried too, on a cut-off response or a 5xx. When a token expires during a
+  call that is retried, the token refresh shares that call's 4 attempts: your call is replayed
+  whole, token refresh included. When your call is not retried (`POST`, `PATCH`, or a body that
+  can't be replayed), the token request retries itself for up to 4 attempts, and your request is
+  still sent once.
+- Read timeouts are not retried.
 - A server that closes the connection without answering is retried as well, as in the sync client.
 - Requests made with `session.stream()` are not retried.
 
