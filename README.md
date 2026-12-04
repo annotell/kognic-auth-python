@@ -50,6 +50,34 @@ sess = RequestsAuthSession()
 sess.get("https://api.app.kognic.com")
 ```
 
+## Runtime requirements: post-quantum TLS
+
+Kognic API endpoints support the hybrid post-quantum key exchange `X25519MLKEM768`, which protects recorded traffic
+against later decryption by a quantum computer. `kognic-auth` does not configure TLS itself: a connection uses the
+hybrid key exchange when the Python interpreter links OpenSSL 3.5 or later. Older interpreters fall back to classical
+`X25519` and keep working without that protection.
+
+Post-quantum by default:
+
+- Python from python.org installers 3.13.16, 3.14.6, 3.15.0 or later
+- Homebrew `python@3.x`
+- Debian 13 (trixie) and Ubuntu 26.04 system Python
+- Official `python` Docker images on the default (trixie), `-slim` and `-alpine` tags
+
+Classical only:
+
+- Official `python` Docker images on `-bookworm` and `-slim-bookworm` tags
+- Debian 12 (bookworm), Ubuntu 24.04 and 22.04 system Python
+- macOS system Python (`/usr/bin/python3`)
+- Connections through a TLS-inspecting proxy, which terminates TLS with its own stack
+
+Check the interpreter that runs your integration. `kex=X25519MLKEM768` means the connection is post-quantum;
+`kex=X25519` means it is not.
+
+```bash
+python -c "import ssl,urllib.request as u; print(ssl.OPENSSL_VERSION); print([l for l in u.urlopen('https://api.app.kognic.com/cdn-cgi/trace').read().decode().splitlines() if l.startswith('kex=')][0])"
+```
+
 ## CLI (Experimental)
 
 The package provides a command-line interface for generating access tokens and making authenticated API calls.
