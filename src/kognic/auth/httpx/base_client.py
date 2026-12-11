@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any, Callable, List, Optional, Union
+from typing import TYPE_CHECKING, Any
 
 from kognic.auth.credentials_parser import ANY_AUTH_TYPE
 
@@ -103,10 +103,10 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
         auth: ANY_AUTH_TYPE = None,
         auth_host: str = DEFAULT_HOST,
         auth_token_endpoint: str = DEFAULT_TOKEN_ENDPOINT_RELPATH,
-        client_name: Optional[str] = "auto",
+        client_name: str | None = "auto",
         json_serializer: Callable[[Any], Any] = serialize_body,
-        sunset_handler: Optional[SunsetHandler] = _DEFAULT_SUNSET_HANDLER,
-        scopes: Optional[List[str]] = None,
+        sunset_handler: SunsetHandler | None = _DEFAULT_SUNSET_HANDLER,
+        scopes: list[str] | None = None,
         **kwargs,
     ):
         """Initialize the async API client.
@@ -209,7 +209,7 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
         cls,
         env: str,
         *,
-        env_config_path: Union[str, os.PathLike] = "",
+        env_config_path: str | os.PathLike = "",
         **kwargs,
     ) -> Self:
         """Create a client from a named environment in the config file.

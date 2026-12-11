@@ -1,8 +1,9 @@
 """Sunset header handling for deprecated API endpoints."""
 
 import logging
-from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Callable, Optional, Union
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Union
 
 if TYPE_CHECKING:
     from ._protocols import Response, Url
@@ -36,7 +37,7 @@ def default_sunset_handler(threshold_days: int = 14) -> SunsetHandler:
     threshold_seconds = threshold_days * 60 * 60 * 24
 
     def handler(sunset_date: datetime, method: str, url: str) -> None:
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         diff = sunset_date - now
         log_method = logger.warning if diff.total_seconds() > threshold_seconds else logger.error
         log_method(
@@ -50,7 +51,7 @@ def default_sunset_handler(threshold_days: int = 14) -> SunsetHandler:
 _default_handler: SunsetHandler = default_sunset_handler()
 
 
-def handle_sunset(response: "Response", handler: Optional[SunsetHandler] = _default_handler) -> None:
+def handle_sunset(response: "Response", handler: SunsetHandler | None = _default_handler) -> None:
     """Check for Sunset header and invoke the handler if present.
 
     Args:
@@ -67,11 +68,11 @@ def handle_sunset(response: "Response", handler: Optional[SunsetHandler] = _defa
     handler(sunset_date, response.request.method, _parse_url(response.request.url))
 
 
-def _parse_date(date: str) -> Optional[datetime]:
+def _parse_date(date: str) -> datetime | None:
     """Parse sunset date string to UTC datetime."""
     for fmt in (DATETIME_FMT, DATETIME_FMT_NO_MICRO):
         try:
-            return datetime.strptime(date, fmt).replace(tzinfo=timezone.utc)
+            return datetime.strptime(date, fmt).replace(tzinfo=UTC)
         except ValueError:
             continue
     return None

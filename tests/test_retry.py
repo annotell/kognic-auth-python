@@ -26,9 +26,9 @@ import socket
 import struct
 import threading
 import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Callable, Dict, Iterator, List, Optional
 
 import httpx
 import pytest
@@ -47,13 +47,13 @@ _NEVER_EXPIRES = 32503680000
 
 
 @pytest.fixture(autouse=True)
-def sleeps(monkeypatch) -> List[float]:
+def sleeps(monkeypatch) -> list[float]:
     """Remove real backoff delays so the suite stays fast, recording each one asked for.
 
     Records the async client's waits and the sync cut-off retry's waits. urllib3's own status
     backoff is stubbed out without recording.
     """
-    recorded: List[float] = []
+    recorded: list[float] = []
 
     async def _async_record(seconds):
         recorded.append(seconds)
@@ -67,7 +67,7 @@ def sleeps(monkeypatch) -> List[float]:
 class _StatusSequence:
     """Replays a fixed sequence of status codes, repeating the last one once exhausted."""
 
-    def __init__(self, statuses: List[int]):
+    def __init__(self, statuses: list[int]):
         self._statuses = list(statuses)
         self._index = 0
         self.count = 0
@@ -94,7 +94,7 @@ def _async_client(sequence: _StatusSequence) -> BaseAsyncApiClient:
     return client
 
 
-async def _async_attempts(method: str, statuses: List[int]) -> tuple[int, Optional[int]]:
+async def _async_attempts(method: str, statuses: list[int]) -> tuple[int, int | None]:
     """Issue one request and report how many attempts reached the transport.
 
     Returns ``(attempts, status)`` where status is None if the call raised.
@@ -145,7 +145,7 @@ class _StubTokenProvider:
         raise AssertionError("token invalidation is not expected in retry tests")
 
 
-def _sync_attempts(method: str, statuses: List[int]) -> tuple[int, Optional[int]]:
+def _sync_attempts(method: str, statuses: list[int]) -> tuple[int, int | None]:
     """Issue one request against a local server and report how many attempts it received."""
     sequence = _StatusSequence(statuses)
     handler: Callable = type("_Handler", (_CountingHandler,), {"sequence": sequence})
@@ -189,7 +189,7 @@ class _CuttingOffHandler(_CountingHandler):
     do_PUT = _respond
 
 
-def _sync_cut_off_attempts(method: str, cut_offs: int) -> tuple[int, Optional[int]]:
+def _sync_cut_off_attempts(method: str, cut_offs: int) -> tuple[int, int | None]:
     """Issue one request against a server that cuts off the first ``cut_offs`` responses."""
     sequence = _StatusSequence([200])
     handler: Callable = type("_Handler", (_CuttingOffHandler,), {"sequence": sequence, "cut_offs": cut_offs})
@@ -229,7 +229,7 @@ class _RecordingCuttingOffHandler(_CuttingOffHandler):
 
     # Ends a read that waits for body bytes the client announced but never sends.
     timeout = 1
-    received: List[bytes]
+    received: list[bytes]
 
     def _respond(self):
         self.received.append(_read_request_body(self))
@@ -238,13 +238,13 @@ class _RecordingCuttingOffHandler(_CuttingOffHandler):
     do_PUT = _respond
 
 
-def _sync_cut_off_upload(body, cut_offs: int) -> tuple[List[bytes], object]:
+def _sync_cut_off_upload(body, cut_offs: int) -> tuple[list[bytes], object]:
     """PUT ``body`` to a server that cuts off the first ``cut_offs`` responses.
 
     Returns ``(received, outcome)``: the body the server read on each attempt, and either the
     response status or the exception that reached the caller.
     """
-    received: List[bytes] = []
+    received: list[bytes] = []
     handler: Callable = type(
         "_Handler",
         (_RecordingCuttingOffHandler,),
@@ -404,9 +404,9 @@ class _RoutingHandler(BaseHTTPRequestHandler):
 
     protocol_version = "HTTP/1.1"
     timeout = 1
-    routes: Dict[str, List[Callable[["_RoutingHandler"], None]]]
-    hits: Dict[str, int]
-    received: Dict[str, List[bytes]]
+    routes: dict[str, list[Callable[[_RoutingHandler], None]]]
+    hits: dict[str, int]
+    received: dict[str, list[bytes]]
 
     def _respond(self):
         self.received.setdefault(self.path, []).append(_read_request_body(self))
@@ -424,7 +424,7 @@ class _RoutingHandler(BaseHTTPRequestHandler):
         """Silence per-request stderr logging so test output stays pristine."""
 
 
-def _complete(status: int = 200, sunset: Optional[str] = None) -> Callable[[_RoutingHandler], None]:
+def _complete(status: int = 200, sunset: str | None = None) -> Callable[[_RoutingHandler], None]:
     def reply(handler: _RoutingHandler):
         body = b'{"message": "complete"}'
         handler.send_response(status)
@@ -438,7 +438,7 @@ def _complete(status: int = 200, sunset: Optional[str] = None) -> Callable[[_Rou
     return reply
 
 
-def _redirect(location: str, status: int = 302, sunset: Optional[str] = None) -> Callable[[_RoutingHandler], None]:
+def _redirect(location: str, status: int = 302, sunset: str | None = None) -> Callable[[_RoutingHandler], None]:
     def reply(handler: _RoutingHandler):
         handler.send_response(status)
         handler.send_header("Location", location)
@@ -510,14 +510,14 @@ def _token() -> Callable[[_RoutingHandler], None]:
 
 @contextmanager
 def _routing_server(
-    routes: Dict[str, List[Callable[[_RoutingHandler], None]]],
-    received: Optional[Dict[str, List[bytes]]] = None,
-) -> Iterator[tuple[str, Dict[str, int]]]:
+    routes: dict[str, list[Callable[[_RoutingHandler], None]]],
+    received: dict[str, list[bytes]] | None = None,
+) -> Iterator[tuple[str, dict[str, int]]]:
     """Serve ``routes`` on a local server, yielding its base URL and the hits per path.
 
     The request body the server read on each hit is recorded per path in ``received``, if given.
     """
-    hits: Dict[str, int] = {}
+    hits: dict[str, int] = {}
     attrs = {"routes": routes, "hits": hits, "received": {} if received is None else received}
     handler: Callable = type("_Handler", (_RoutingHandler,), attrs)
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -549,7 +549,7 @@ class TestSyncCutOffRetryOncePerCall:
         assert hits == {"/start": TOTAL_ATTEMPTS, "/target": TOTAL_ATTEMPTS}
 
     def test_sunset_handler_sees_each_response_of_a_redirect_once(self):
-        seen: List[tuple[str, str]] = []
+        seen: list[tuple[str, str]] = []
         routes = {"/start": [_redirect("/target", sunset=SUNSET_DATE)], "/target": [_complete(sunset=SUNSET_DATE)]}
         with _routing_server(routes) as (base, _):
             session = create_session(
@@ -582,7 +582,7 @@ class TestSyncCutOffRetryOncePerCall:
         with _routing_server(routes) as (base, hits):
             outer = create_session(token_provider=_StubTokenProvider())
             inner = create_session(token_provider=_StubTokenProvider())
-            inner_statuses: List[int] = []
+            inner_statuses: list[int] = []
 
             def call_inner(resp, **_kwargs):
                 inner_statuses.append(inner.get(f"{base}/inner", timeout=1).status_code)
@@ -610,7 +610,7 @@ class TestSyncCutOffRetryOncePerCall:
         routes = {"/outer": [_complete()], "/inner": [_cut_off, _complete()]}
         with _routing_server(routes) as (base, hits):
             session = create_session(token_provider=_StubTokenProvider())
-            inner_statuses: List[int] = []
+            inner_statuses: list[int] = []
 
             def call_inner(resp, **_kwargs):
                 inner_statuses.append(session.get(f"{base}/inner", timeout=1).status_code)
@@ -663,7 +663,7 @@ class TestSyncCutOffRetryOncePerCall:
         assert error.value.response.url == f"{base}/missing"
 
     def test_two_redirects_reach_each_url_and_the_sunset_handler_once(self):
-        seen: List[str] = []
+        seen: list[str] = []
         routes = {
             "/a": [_redirect("/b", sunset=SUNSET_DATE)],
             "/b": [_redirect("/c", sunset=SUNSET_DATE)],
@@ -713,7 +713,7 @@ class TestSyncCutOffRetryOncePerCall:
                 return vanilla_rebuild_auth(*args, **kwargs)
 
             session.rebuild_auth = rebuild_auth_and_hold
-            redirect_statuses: List[int] = []
+            redirect_statuses: list[int] = []
             redirecting = threading.Thread(
                 target=lambda: redirect_statuses.append(session.get(f"{base}/start", timeout=1).status_code)
             )
@@ -759,7 +759,7 @@ class TestSyncCutOffRetryResponseShapes:
 
 
 def _async_local_client(
-    base: str, expires_at: int = _NEVER_EXPIRES, auth_host: Optional[str] = None
+    base: str, expires_at: int = _NEVER_EXPIRES, auth_host: str | None = None
 ) -> BaseAsyncApiClient:
     """Build an async client that sends its API calls and token requests to the server at ``base``.
 
@@ -927,7 +927,7 @@ class TestAsyncCutOffRetry:
             yield UPLOAD[:500]
             yield UPLOAD[500:]
 
-        received: Dict[str, List[bytes]] = {}
+        received: dict[str, list[bytes]] = {}
         routes = {TOKEN_PATH: [_cut_off, _token()], "/resource": [_complete()]}
         with _routing_server(routes, received) as (base, hits):
             async with _async_local_client(base, expires_at=1) as client:
@@ -946,7 +946,7 @@ class TestAsyncRetryRequestBody:
             yield UPLOAD[:500]
             yield UPLOAD[500:]
 
-        received: Dict[str, List[bytes]] = {}
+        received: dict[str, list[bytes]] = {}
         routes = {"/resource": [_complete(status=503), _complete()]}
         with _routing_server(routes, received) as (base, hits):
             async with _async_local_client(base) as client:
@@ -958,7 +958,7 @@ class TestAsyncRetryRequestBody:
         assert received == {"/resource": [UPLOAD]}
 
     async def test_bytes_body_is_sent_in_full_on_a_status_retry(self):
-        received: Dict[str, List[bytes]] = {}
+        received: dict[str, list[bytes]] = {}
         routes = {"/resource": [_complete(status=503), _complete()]}
         with _routing_server(routes, received) as (base, hits):
             async with _async_local_client(base) as client:
@@ -969,7 +969,7 @@ class TestAsyncRetryRequestBody:
         assert received == {"/resource": [UPLOAD, UPLOAD]}
 
     async def test_mapping_data_body_is_sent_in_full_on_a_status_retry(self):
-        received: Dict[str, List[bytes]] = {}
+        received: dict[str, list[bytes]] = {}
         routes = {"/resource": [_complete(status=503), _complete()]}
         with _routing_server(routes, received) as (base, hits):
             async with _async_local_client(base) as client:
@@ -1001,7 +1001,7 @@ class TestRetryDelay:
         assert [_retry_delay(n) for n in (1, 2, 3)] == [0.0, 1.0, 2.0]
 
 
-async def _async_token_fetch_attempts(statuses: List[int]) -> tuple[int, bool]:
+async def _async_token_fetch_attempts(statuses: list[int]) -> tuple[int, bool]:
     """Fetch a token against a failing auth server, reporting attempts and whether it succeeded."""
     sequence = _StatusSequence(statuses)
 
@@ -1022,7 +1022,7 @@ async def _async_token_fetch_attempts(statuses: List[int]) -> tuple[int, bool]:
         await client.close()
 
 
-def _sync_token_fetch(statuses: List[int]) -> tuple[int, Optional[requests.RequestException]]:
+def _sync_token_fetch(statuses: list[int]) -> tuple[int, requests.RequestException | None]:
     """Fetch a token against a failing local auth server.
 
     Points the API and auth host at one server and counts every request it receives. With an
@@ -1048,7 +1048,7 @@ def _sync_token_fetch(statuses: List[int]) -> tuple[int, Optional[requests.Reque
         thread.join(timeout=5)
 
 
-def _auth_session_caller_attempts(method: str, statuses: List[int]) -> int:
+def _auth_session_caller_attempts(method: str, statuses: list[int]) -> int:
     """Count the attempts a caller's own request makes through ``RequestsAuthSession.session``."""
     sequence = _StatusSequence(statuses)
     handler: Callable = type("_Handler", (_CountingHandler,), {"sequence": sequence})

@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import time
 from abc import ABC, abstractmethod
-from typing import Optional
 
 SERVICE_NAME = "kognic-auth"
 
@@ -12,7 +11,7 @@ SERVICE_NAME = "kognic-auth"
 EXPIRY_MARGIN_SECONDS = 30
 
 
-def make_key(auth_server: str, client_id: str, scopes: Optional[str] = None) -> str:
+def make_key(auth_server: str, client_id: str, scopes: str | None = None) -> str:
     key = f"{auth_server}:{client_id}"
     if scopes:
         scope_hash = hashlib.sha256(scopes.encode()).hexdigest()[:12]
@@ -31,13 +30,13 @@ class TokenCache(ABC):
     """Abstract base class for token caches."""
 
     @abstractmethod
-    def load(self, auth_server: str, client_id: str, scopes: Optional[str] = None) -> Optional[dict]:
+    def load(self, auth_server: str, client_id: str, scopes: str | None = None) -> dict | None:
         """Return a non-expired token dict, or None."""
 
     @abstractmethod
-    def save(self, auth_server: str, client_id: str, token: dict, scopes: Optional[str] = None) -> None:
+    def save(self, auth_server: str, client_id: str, token: dict, scopes: str | None = None) -> None:
         """Persist a token dict. Silently ignores errors."""
 
     @abstractmethod
-    def clear(self, auth_server: str, client_id: str, scopes: Optional[str] = None) -> None:
+    def clear(self, auth_server: str, client_id: str, scopes: str | None = None) -> None:
         """Remove a cached token. Silently ignores errors."""

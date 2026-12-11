@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Optional
 
 from kognic.auth.internal.token_cache._base import SERVICE_NAME, TokenCache, is_valid, make_key
 
@@ -35,7 +34,7 @@ class KeyringTokenCache(TokenCache):
             return None
         return self._keyring_module
 
-    def load(self, auth_server: str, client_id: str, scopes: Optional[str] = None) -> Optional[dict]:
+    def load(self, auth_server: str, client_id: str, scopes: str | None = None) -> dict | None:
         kr = self._keyring()
         if kr is None:
             return None
@@ -54,7 +53,7 @@ class KeyringTokenCache(TokenCache):
             log.debug("Failed to load token from keyring", exc_info=True)
             return None
 
-    def save(self, auth_server: str, client_id: str, token: dict, scopes: Optional[str] = None) -> None:
+    def save(self, auth_server: str, client_id: str, token: dict, scopes: str | None = None) -> None:
         kr = self._keyring()
         if kr is None:
             return
@@ -65,7 +64,7 @@ class KeyringTokenCache(TokenCache):
         except Exception:
             log.debug("Failed to save token to keyring", exc_info=True)
 
-    def clear(self, auth_server: str, client_id: str, scopes: Optional[str] = None) -> None:
+    def clear(self, auth_server: str, client_id: str, scopes: str | None = None) -> None:
         kr = self._keyring()
         if kr is None:
             return
