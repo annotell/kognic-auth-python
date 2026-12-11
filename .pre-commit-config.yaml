@@ -8,10 +8,18 @@ repos:
       - id: check-yaml
       - id: check-added-large-files
 
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.6.9
+  # Runs the ruff version pinned in uv.lock, the same one CI uses.
+  - repo: local
     hooks:
       - id: ruff
         name: Linting with ruff
-        args: [ --fix, --exit-non-zero-on-fix ]
+        entry: uv run --locked ruff check --force-exclude --fix --exit-non-zero-on-fix
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
       - id: ruff-format
+        name: Formatting with ruff
+        entry: uv run --locked ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true

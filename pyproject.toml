@@ -70,6 +70,7 @@ dev = [
     "pytest",
     "keyring>=23.0",
     "pytest-asyncio>=1.4.0",
+    "ruff>=0.17.7",
 ]
 
 [tool.pytest.ini_options]
@@ -81,4 +82,4 @@ target-version = "py311"
 exclude = ["src/kognic/auth/_version.py"]
 
 [tool.ruff.lint]
-select = ["E", "F", "B", "W", "I001", "PTH"]
+select = ["E", "F", "B", "W", "I001", "PTH", "UP"]
