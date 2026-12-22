@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections.abc import Mapping
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Callable, List, Optional, Union
 
 from kognic.auth.credentials_parser import ANY_AUTH_TYPE
@@ -18,9 +20,9 @@ from kognic.auth import (
     DEFAULT_HOST,
     DEFAULT_TOKEN_ENDPOINT_RELPATH,
     MAX_RETRIES,
-    RETRY_BACKOFF_FACTOR,
     RETRY_STATUS_CODES,
     RETRYABLE_METHODS,
+    _retry_delay,
 )
 from kognic.auth._sunset import SunsetHandler, default_sunset_handler, handle_sunset
 from kognic.auth._user_agent import get_user_agent
@@ -33,15 +35,22 @@ logger = logging.getLogger(__name__)
 _DEFAULT_SUNSET_HANDLER: SunsetHandler = default_sunset_handler()
 
 
-def _retry_delay(retry_number: int) -> float:
-    """Seconds to wait before the given 1-based retry.
+# The request wrappers with a call in progress in the current task that will replay a failure.
+_replaying_calls: ContextVar[frozenset] = ContextVar("kognic_auth_replaying_calls", default=frozenset())
 
-    Mirrors the exponential backoff urllib3 applies for the sync client, so both clients
-    space their retries identically: the first retry is immediate, then 1s, then 2s.
+
+def _has_replayable_body(kwargs: dict) -> bool:
+    """Whether the body of a request can be sent again in full. JSON always can.
+
+    httpx sends a ``data`` value that is not a mapping as raw content, so it counts as a body.
     """
-    if retry_number <= 1:
-        return 0.0
-    return RETRY_BACKOFF_FACTOR * (2 ** (retry_number - 1))
+    content = kwargs.get("content")
+    data = kwargs.get("data")
+    return (
+        (content is None or isinstance(content, (bytes, str)))
+        and (data is None or isinstance(data, Mapping))
+        and not kwargs.get("files")
+    )
 
 
 def _handle_http_error(resp: httpx.Response):
@@ -68,6 +77,13 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
     - Automatic JSON serialization
     - Retry logic for transient errors (502, 503, 504) on idempotent methods only; POST and
       PATCH surface the first failure so the caller decides whether repeating is safe
+    - Cut-off retry: a response whose connection closes or resets before the body is complete
+      (``httpx.RemoteProtocolError`` or ``httpx.ReadError``) is retried for idempotent methods
+      and the token request. Read timeouts are not retried.
+    - One budget: status retries and cut-off retries share a count, for at most 4 attempts per
+      call. The last error or response reaches the caller.
+    - Only a replayable body is sent again: ``json``, ``content`` that is bytes or str, ``data``
+      that is a mapping, and no ``files``. With any other body there is no retry of any kind.
     - Sunset header handling
     - Enhanced error messages
 
@@ -126,7 +142,12 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
 
         # Monkey patch the request method to handle sunset, errors and custom error handling
         client_request = self._oauth_client.request
-        token_url = self.token_url
+        # Compared as httpx URLs, because httpx normalizes the URL of a request it sends
+        # (lowercase scheme and host, no default port) and auth_host may not be normalized.
+        token_url = httpx.URL(self.token_url)
+
+        def is_token_request(url) -> bool:
+            return httpx.URL(url) == token_url
 
         async def request(method, url, **kwargs):
             if isinstance(url, str) and url.startswith("/"):
@@ -137,20 +158,37 @@ class BaseAsyncApiClient(HttpxAuthAsyncClient):
             if json is not None:
                 kwargs["json"] = json_serializer(json)
 
-            method_is_retryable = method.upper() in RETRYABLE_METHODS or str(url) == token_url
+            method_is_retryable = method.upper() in RETRYABLE_METHODS or is_token_request(url)
+            can_replay = method_is_retryable and _has_replayable_body(kwargs)
 
-            async def call_with_simple_retry(attempts):
-                resp = await client_request(method, url, **kwargs)
-                if attempts == 0 or not method_is_retryable:
-                    return resp
-                if resp.status_code in RETRY_STATUS_CODES:
-                    delay = _retry_delay(MAX_RETRIES - attempts + 1)
-                    logger.warning(f"Server {resp.status_code} error for request to url={url}\nRetrying in {delay}s...")
+            # A token refresh inside an API call comes back through this wrapper. It retries only
+            # when the enclosing call will not replay it.
+            replaying = _replaying_calls.get()
+            retries = MAX_RETRIES if can_replay and request not in replaying else 0
+            replaying_reset = _replaying_calls.set(replaying | {request}) if retries else None
+            try:
+                for retry_number in range(1, retries + 1):
+                    try:
+                        resp = await client_request(method, url, **kwargs)
+                    except (httpx.RemoteProtocolError, httpx.ReadError) as e:
+                        reason = f"Cut-off response ({e})"
+                    except httpx.HTTPStatusError as e:
+                        status = e.response.status_code
+                        if status not in RETRY_STATUS_CODES or not is_token_request(e.request.url):
+                            raise
+                        reason = f"Token request got server {status} error"
+                    else:
+                        if resp.status_code not in RETRY_STATUS_CODES:
+                            break
+                        reason = f"Server {resp.status_code} error"
+                    delay = _retry_delay(retry_number)
+                    logger.warning(f"{reason} for request to url={url}\nRetrying in {delay}s...")
                     await asyncio.sleep(delay)
-                    return await call_with_simple_retry(attempts - 1)
-                return resp
-
-            resp = await call_with_simple_retry(MAX_RETRIES)
+                else:
+                    resp = await client_request(method, url, **kwargs)
+            finally:
+                if replaying_reset is not None:
+                    _replaying_calls.reset(replaying_reset)
 
             handle_sunset(resp, sunset_handler)
             _handle_http_error(resp)
