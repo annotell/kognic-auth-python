@@ -16,7 +16,7 @@ description = "Kognic Authentication"
 dependencies = [
     "authlib>=0.14.1,<2"
 ]
-requires-python=">=3.10"
+requires-python=">=3.11"
 readme = "README.md"
 keywords = ["Kognic", "API"]
 license = "MIT"
@@ -70,6 +70,7 @@ dev = [
     "pytest",
     "keyring>=23.0",
     "pytest-asyncio>=1.4.0",
+    "ruff>=0.17.7",
 ]
 
 [tool.pytest.ini_options]
@@ -77,8 +78,8 @@ asyncio_mode = "auto"
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 exclude = ["src/kognic/auth/_version.py"]
 
 [tool.ruff.lint]
-select = ["E", "F", "B", "W", "I001", "PTH"]
+select = ["E", "F", "B", "W", "I001", "PTH", "UP"]

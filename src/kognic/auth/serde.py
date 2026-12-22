@@ -1,6 +1,6 @@
 """Serialization and deserialization utilities for HTTP request/response bodies."""
 
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
 ENVELOPED_KEY = "data"
 
@@ -38,8 +38,8 @@ def _serialize_value(value: Any) -> Any:
 
 
 def deserialize(
-    response: Union[Any, Dict[str, Any], List],
-    enveloped_key: Optional[str] = ENVELOPED_KEY,
+    response: Any | dict[str, Any] | list,
+    enveloped_key: str | None = ENVELOPED_KEY,
 ) -> Any:
     """Deserialize a response from the API.
 

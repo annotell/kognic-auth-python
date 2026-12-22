@@ -1,6 +1,5 @@
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import List, Optional
 
 
 @dataclass
@@ -11,6 +10,6 @@ class ApiCredentials:
     user_id: int
     issuer: str
     name: str = "API Credentials"
-    created: Optional[datetime] = None
-    expires: Optional[datetime] = None
-    scopes: List[str] = field(default_factory=list)
+    created: datetime | None = None
+    expires: datetime | None = None
+    scopes: list[str] = field(default_factory=list)

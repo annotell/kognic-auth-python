@@ -1,8 +1,7 @@
 import base64
 import json
 import logging
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 log = logging.getLogger(__name__)
 
@@ -19,7 +18,7 @@ class AuthClient:
         return self.token["access_token"] if self.token else None
 
     @property
-    def claims(self) -> Optional[dict]:
+    def claims(self) -> dict | None:
         """
         For introspection, no validation is done.
         :return:
@@ -29,7 +28,7 @@ class AuthClient:
 
     @property
     def expires_at(self):
-        return datetime.fromtimestamp(self.token["expires_at"], tz=timezone.utc) if self.token else None
+        return datetime.fromtimestamp(self.token["expires_at"], tz=UTC) if self.token else None
 
     @property
     def token(self):

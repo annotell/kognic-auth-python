@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from kognic.auth.credentials import ApiCredentials
@@ -28,7 +28,7 @@ def _get_keyring():
         return None
 
 
-def load_credentials(profile: str = DEFAULT_PROFILE) -> Optional[ApiCredentials]:
+def load_credentials(profile: str = DEFAULT_PROFILE) -> ApiCredentials | None:
     """Load full credentials from keyring, or None if not found."""
     kr = _get_keyring()
     if kr is None:

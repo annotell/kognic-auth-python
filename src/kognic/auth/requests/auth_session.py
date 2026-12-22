@@ -1,6 +1,6 @@
 import logging
 import threading
-from typing import Callable, List, Optional
+from collections.abc import Callable
 
 import requests
 from authlib.common.errors import AuthlibBaseError
@@ -48,7 +48,7 @@ class _FixedSession(OAuth2Session):
 
     def refresh_token(self, url, **kwargs):
         try:
-            super(_FixedSession, self).refresh_token(url, **kwargs)
+            super().refresh_token(url, **kwargs)
         except AuthlibBaseError as e:
             if e.error == "invalid_token":
                 log.info("Refresh token expired, resetting auth session")
@@ -72,13 +72,13 @@ class RequestsAuthSession(AuthClient):
         self,
         *,
         auth: ANY_AUTH_TYPE = None,
-        client_id: Optional[str] = None,
-        client_secret: Optional[str] = None,
+        client_id: str | None = None,
+        client_secret: str | None = None,
         host: str = DEFAULT_HOST,
         token_endpoint: str = DEFAULT_TOKEN_ENDPOINT_RELPATH,
-        initial_token: Optional[dict] = None,
-        on_token_updated: Optional[Callable[[dict], None]] = None,
-        scopes: Optional[List[str]] = None,
+        initial_token: dict | None = None,
+        on_token_updated: Callable[[dict], None] | None = None,
+        scopes: list[str] | None = None,
         **kwargs,
     ):
         """Initialize the auth session.
@@ -126,7 +126,7 @@ class RequestsAuthSession(AuthClient):
         self._lock = threading.RLock()
 
     @property
-    def client_id(self) -> Optional[str]:
+    def client_id(self) -> str | None:
         return self._client_id
 
     @property

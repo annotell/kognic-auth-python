@@ -3,9 +3,10 @@
 import io
 import threading
 import unittest
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Callable, Dict, Iterator, List, NamedTuple, Optional
+from typing import NamedTuple
 from unittest.mock import MagicMock, patch
 
 import requests
@@ -81,7 +82,7 @@ class _TokenProvider:
 
 class _Received(NamedTuple):
     path: str
-    authorization: Optional[str]
+    authorization: str | None
     body: bytes
 
 
@@ -92,8 +93,8 @@ class _RecordingHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     # Ends a read that waits for body bytes the client announced but never sends.
     timeout = 1
-    routes: Dict[str, List[Callable[["_RecordingHandler"], None]]]
-    received: List[_Received]
+    routes: dict[str, list[Callable[["_RecordingHandler"], None]]]
+    received: list[_Received]
 
     def _read_body(self) -> bytes:
         if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
@@ -157,9 +158,9 @@ def _after(release: threading.Event, reply: Callable[[_RecordingHandler], None])
 
 
 @contextmanager
-def _server(routes: Dict[str, List[Callable[[_RecordingHandler], None]]]) -> Iterator[tuple[str, List[_Received]]]:
+def _server(routes: dict[str, list[Callable[[_RecordingHandler], None]]]) -> Iterator[tuple[str, list[_Received]]]:
     """Serve ``routes`` on a local server, yielding its base URL and the requests it received."""
-    received: List[_Received] = []
+    received: list[_Received] = []
     handler: Callable = type("_Handler", (_RecordingHandler,), {"routes": routes, "received": received})
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

@@ -1,9 +1,9 @@
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional, Union
+from typing import Union
 
 from kognic.auth.credentials import ApiCredentials
 from kognic.auth.internal import credentials_store
@@ -29,7 +29,7 @@ def _parse_datetime(s: str) -> datetime:
     return datetime.fromisoformat(s)
 
 
-def _parse_optional_datetime(s: Optional[str]) -> Optional[datetime]:
+def _parse_optional_datetime(s: str | None) -> datetime | None:
     """Parse an optional datetime string, returning None if absent or unparseable."""
     if s is None:
         return None
@@ -43,11 +43,11 @@ def _check_expiry(creds: ApiCredentials) -> None:
     """Raise ValueError if the credentials have an expires field that is in the past."""
     if creds.expires is None:
         return
-    if datetime.now(timezone.utc) >= creds.expires:
+    if datetime.now(UTC) >= creds.expires:
         raise ValueError(f"Credentials expired at {creds.expires.isoformat()}")
 
 
-def parse_credentials(path: Union[str, os.PathLike, dict]) -> ApiCredentials:
+def parse_credentials(path: str | os.PathLike | dict) -> ApiCredentials:
     if isinstance(path, dict):
         credentials = path
     else:
@@ -77,7 +77,7 @@ def parse_credentials(path: Union[str, os.PathLike, dict]) -> ApiCredentials:
     )
 
 
-def get_credentials_from_env() -> tuple[Optional[str], Optional[str]]:
+def get_credentials_from_env() -> tuple[str | None, str | None]:
     """
     Deprecated
     :return:
@@ -99,7 +99,7 @@ def _anonymous_credentials(client_id: str, client_secret: str) -> ApiCredentials
     )
 
 
-def get_credentials_from_system() -> Optional[ApiCredentials]:
+def get_credentials_from_system() -> ApiCredentials | None:
     creds = os.getenv("KOGNIC_CREDENTIALS")
     if creds:
         return parse_credentials(creds)
@@ -154,8 +154,8 @@ def resolve_any_credentials(auth: ANY_AUTH_TYPE) -> ApiCredentials:
 
 
 def _resolve_credentials(
-    auth: ANY_AUTH_TYPE = None, client_id: Optional[str] = None, client_secret: Optional[str] = None
-) -> Optional[ApiCredentials]:
+    auth: ANY_AUTH_TYPE = None, client_id: str | None = None, client_secret: str | None = None
+) -> ApiCredentials | None:
     """
     Resolve credentials from either an auth input (which can be a variety of types)
     or from explicit client_id and client_secret parameters.
@@ -173,8 +173,8 @@ def _resolve_credentials(
 
 
 def resolve_credentials(
-    auth: ANY_AUTH_TYPE = None, client_id: Optional[str] = None, client_secret: Optional[str] = None
-) -> tuple[Optional[str], Optional[str]]:
+    auth: ANY_AUTH_TYPE = None, client_id: str | None = None, client_secret: str | None = None
+) -> tuple[str | None, str | None]:
     """
     Resolve credentials from either an auth input (which can be a variety of types)
     or from explicit client_id and client_secret parameters.

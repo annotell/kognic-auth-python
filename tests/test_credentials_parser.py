@@ -3,7 +3,7 @@
 import json
 import os
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -65,14 +65,14 @@ class TestParseCredentials(unittest.TestCase):
             "expires": "2099-01-01T00:00:00.000000Z",
         }
         creds = parse_credentials(data)
-        self.assertEqual(creds.created, datetime(2026, 1, 1, tzinfo=timezone.utc))
-        self.assertEqual(creds.expires, datetime(2099, 1, 1, tzinfo=timezone.utc))
+        self.assertEqual(creds.created, datetime(2026, 1, 1, tzinfo=UTC))
+        self.assertEqual(creds.expires, datetime(2099, 1, 1, tzinfo=UTC))
 
     def test_parse_does_not_check_expiry(self):
         """parse_credentials should not raise even if expires is in the past."""
         data = {**VALID_CREDENTIALS_DICT, "expires": "2000-01-01T00:00:00.000000Z"}
         creds = parse_credentials(data)
-        self.assertEqual(creds.expires, datetime(2000, 1, 1, tzinfo=timezone.utc))
+        self.assertEqual(creds.expires, datetime(2000, 1, 1, tzinfo=UTC))
 
     def test_parse_malformed_expires_returns_none(self):
         data = {**VALID_CREDENTIALS_DICT, "expires": "not-a-date"}
@@ -249,16 +249,16 @@ class TestCheckExpiry(unittest.TestCase):
         _check_expiry(_make_creds())  # should not raise
 
     def test_future_expires(self):
-        _check_expiry(_make_creds(expires=datetime(2099, 1, 1, tzinfo=timezone.utc)))  # should not raise
+        _check_expiry(_make_creds(expires=datetime(2099, 1, 1, tzinfo=UTC)))  # should not raise
 
     def test_expired_raises(self):
         with self.assertRaises(ValueError) as ctx:
-            _check_expiry(_make_creds(expires=datetime(2000, 1, 1, tzinfo=timezone.utc)))
+            _check_expiry(_make_creds(expires=datetime(2000, 1, 1, tzinfo=UTC)))
         self.assertIn("expired", str(ctx.exception))
 
     def test_expired_with_time(self):
         with self.assertRaises(ValueError):
-            _check_expiry(_make_creds(expires=datetime(2000, 6, 15, 12, 34, 56, 123456, tzinfo=timezone.utc)))
+            _check_expiry(_make_creds(expires=datetime(2000, 6, 15, 12, 34, 56, 123456, tzinfo=UTC)))
 
 
 if __name__ == "__main__":
